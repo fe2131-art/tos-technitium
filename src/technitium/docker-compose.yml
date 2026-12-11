@@ -1,0 +1,208 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official Technitium DNS
+    # Server image
+    # (technitium/dns-server
+    # on Docker Hub, the
+    # upstream author's own
+    # image), version-pinned
+    # to the 15.6.2 tag for
+    # amd64 and arm64
+    # (verified from the
+    # Docker Hub API), not
+    # latest. The image is
+    # bundled unmodified.
+    # Technitium DNS Server
+    # is GPL-3.0 licensed,
+    # bundled dependencies
+    # under their own
+    # licences, and the
+    # Technitium name is a
+    # trademark of its owner
+    # (see the .lang,
+    # disclosed in all 26
+    # languages). One
+    # container, no external
+    # database; all state is
+    # in the TOS data folder.
+    image: technitium/dns-server:15.6.2
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder is
+    # mounted at /etc/dns,
+    # the upstream config
+    # folder (dns.config,
+    # zones, logs under
+    # logs/, and the
+    # generated
+    # initial-password.txt).
+    # Privacy: anyone who can
+    # read the app data
+    # folder can read the
+    # configuration, zones,
+    # query logs and the
+    # initial admin password;
+    # keep the folder private
+    # and back it up.
+    # Deleting the app data
+    # folder deletes the
+    # configuration and
+    # zones (disclosed in all
+    # 26 languages).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/etc/dns
+    # Web console (5380 in
+    # the container) at
+    # <NAS>:18551, and the
+    # DNS service (53 in the
+    # container) at
+    # <NAS>:18651 over UDP
+    # and TCP. The standard
+    # DNS host port 53 is
+    # deliberately NOT
+    # published: it is a
+    # privileged port that
+    # can conflict with TOS
+    # or another DNS app, and
+    # no package here
+    # publishes a privileged
+    # host port. Consequence,
+    # disclosed in all 26
+    # languages: only clients
+    # that let you set a
+    # custom DNS port can use
+    # the DNS service
+    # directly; most
+    # operating systems and
+    # routers assume port 53.
+    # Publishing the web
+    # console alone would
+    # leave the DNS service
+    # unreachable, so the
+    # extra 18651 mappings
+    # are required. The other
+    # exposed ports (853
+    # DoT/DoQ, 443 DoH, 80/
+    # 8053 DoH-HTTP, 53443
+    # HTTPS console, 67 DHCP)
+    # are not published.
+    # Plain HTTP console and
+    # plain DNS: trusted LAN
+    # only, never expose to
+    # the internet (open
+    # resolver abuse).
+    ports:
+      - "18551:5380"
+      - "18651:53/udp"
+      - "18651:53/tcp"
+    # DNS_SERVER_ADMIN_
+    # PASSWORD_FILE is read
+    # by upstream only on
+    # first start (when
+    # dns.config does not
+    # exist); the wrapper
+    # below generates that
+    # file with a random
+    # password before first
+    # start, replacing the
+    # upstream fixed default
+    # admin/admin. Recursion
+    # is limited to private
+    # networks. Logs go under
+    # the data folder.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+      - DNS_SERVER_ADMIN_PASSWORD_FILE=/etc/dns/initial-password.txt
+      - DNS_SERVER_RECURSION=AllowOnlyForPrivateNetworks
+      - DNS_SERVER_LOG_FOLDER_PATH=/etc/dns/logs
+    # user: "0:0" is
+    # DELIBERATE: the
+    # upstream image ships
+    # with no User (runs as
+    # root) and the DNS
+    # service must bind the
+    # privileged port 53
+    # inside the container.
+    # No privileged mode,
+    # host networking or
+    # device access is used.
+    # This root reason is
+    # disclosed in the .lang
+    # in all 26 languages and
+    # in the submission
+    # Remarks (root_
+    # exemption in the
+    # AppSpec).
+    user: "0:0"
+    # No fixed default
+    # credential protects
+    # this app: before first
+    # start (no dns.config
+    # yet) the wrapper
+    # generates a random
+    # 32-hex-character admin
+    # password from
+    # /dev/urandom into
+    # initial-password.txt
+    # (mode 600), which
+    # upstream reads via
+    # DNS_SERVER_ADMIN_
+    # PASSWORD_FILE, so the
+    # upstream admin/admin
+    # default never takes
+    # effect (verified live:
+    # admin/admin rejected,
+    # generated password
+    # accepted). Change the
+    # password in the web
+    # console after first
+    # login; editing the
+    # file afterwards has no
+    # effect. Third-party API
+    # disclosure: to resolve
+    # names the server sends
+    # DNS queries (the names
+    # your clients look up
+    # and the NAS source IP)
+    # to root, TLD and
+    # authoritative DNS
+    # servers worldwide, or
+    # to forwarders and
+    # block-list URLs you
+    # configure. It sends no
+    # analytics or telemetry.
+    # This is disclosed in
+    # the .lang in all 26
+    # languages.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /etc/dns/logs
+        if [ ! -f /etc/dns/dns.config ] && [ ! -s /etc/dns/initial-password.txt ]; then
+          pw=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          printf '%s' "$pw" > /etc/dns/initial-password.txt
+          chmod 600 /etc/dns/initial-password.txt
+        fi
+        exec /usr/bin/dotnet /opt/technitium/dns/DnsServerApp.dll /etc/dns
+    # Healthcheck is the
+    # upstream-recommended
+    # probe: the web console
+    # health-check API must
+    # report status ok. curl
+    # is in the image.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:5380/api/dnsClient/healthCheck | grep -q '\"status\":\"ok\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18551
+    protocol: http
